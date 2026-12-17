@@ -41,7 +41,7 @@ def _agent_payload(name: str = "a") -> dict[str, Any]:
         "description": "",
         "skills": [],
         "agent_class": "akgentic.core.agent.Akgent",
-        "config": {"name": name, "role": "r"},
+        "config": {"name": name, "role": name},
         "metadata": {},
     }
 
@@ -140,12 +140,12 @@ class TestHasHeaderMetaFlag:
 
     def test_suppresses_the_no_anchor_error(self) -> None:
         agent = _seed_agent(id="agent-a")
-        errors = check_global_invariants([agent], "ns-1", has_header_meta=True)
+        errors = check_global_invariants([agent], "ns-1", SpyRepository(), has_header_meta=True)
         assert errors == []
 
     def test_no_anchor_error_still_raised_without_the_flag(self) -> None:
         agent = _seed_agent(id="agent-a")
-        errors = check_global_invariants([agent], "ns-1")
+        errors = check_global_invariants([agent], "ns-1", SpyRepository())
         assert any("has no team entry and no meta entry" in m for m in errors)
 
     def test_does_not_suppress_the_multiple_team_error(self) -> None:
@@ -158,7 +158,7 @@ class TestHasHeaderMetaFlag:
             model_type=_TEAM_TYPE,
             payload=team_payload(),
         )
-        errors = check_global_invariants([t1, t2], "ns-1", has_header_meta=True)
+        errors = check_global_invariants([t1, t2], "ns-1", SpyRepository(), has_header_meta=True)
         assert any("multiple team entries" in m for m in errors)
 
     def test_does_not_suppress_the_meta_singleton_error(self) -> None:
@@ -178,13 +178,17 @@ class TestHasHeaderMetaFlag:
             model_type="akgentic.catalog.models.namespace_meta.NamespaceMeta",
             payload={"name": "extra"},
         )
-        errors = check_global_invariants([meta_a, meta_b], "ns-1", has_header_meta=True)
+        errors = check_global_invariants(
+            [meta_a, meta_b], "ns-1", SpyRepository(), has_header_meta=True
+        )
         assert any("has multiple meta entries" in m for m in errors)
 
     def test_does_not_suppress_the_ownership_error(self) -> None:
         team = _seed_team()
         rogue = _seed_agent(id="agent-a", user_id="bob")
-        errors = check_global_invariants([team, rogue], "ns-1", has_header_meta=True)
+        errors = check_global_invariants(
+            [team, rogue], "ns-1", SpyRepository(), has_header_meta=True
+        )
         assert any("entry 'agent-a' user_id 'bob' != team user_id 'alice'" in m for m in errors)
 
     def test_does_not_suppress_the_other_global_checks(self) -> None:
@@ -194,7 +198,9 @@ class TestHasHeaderMetaFlag:
         payload["metadata"] = {"ref": {REF_KEY: "ghost"}}
         dangler = _seed_agent(id="agent-b", payload=payload)
         dup = _seed_agent(id="agent-b")
-        errors = check_global_invariants([foreign, dangler, dup], "ns-1", has_header_meta=True)
+        errors = check_global_invariants(
+            [foreign, dangler, dup], "ns-1", SpyRepository(), has_header_meta=True
+        )
         assert any("has namespace 'ns-other'" in m for m in errors)
         assert any("duplicate entry id 'agent-b'" in m for m in errors)
         assert any("dangling ref to 'ghost'" in m for m in errors)

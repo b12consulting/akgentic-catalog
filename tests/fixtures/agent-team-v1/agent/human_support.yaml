@@ -10,4 +10,4 @@ payload:
   skills: []
   config:
     name: "@Support"
-    role: Human
+    role: HumanSupport

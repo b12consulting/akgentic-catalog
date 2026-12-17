@@ -22,6 +22,11 @@ Invariants enforced by the service (not the repository):
 * **Clone atomicity** — ``clone`` collects every intended write in memory, then
   emits them in a single pass; partial failures leave the destination namespace
   untouched.
+* **One agent entry per role** — ``create``, ``update`` and ``clone`` refuse a
+  write that would leave two ``kind="agent"`` entries of one namespace holding
+  the same resolved ``AgentCard.role`` (``_check_one_agent_per_role``); a
+  bundle import is refused by the same rule through
+  ``validation.check_global_invariants``.
 * **``load_team`` single-query** — exactly one ``list_by_namespace`` call reaches
   the repository; ref resolution is served by an in-memory wrapper.
 
@@ -53,8 +58,10 @@ from akgentic.catalog.resolver import (
 from akgentic.catalog.resolver import resolve as _resolve
 from akgentic.catalog.serialization import BundleHeader, dump_namespace, load_namespace
 from akgentic.catalog.validation import (
+    DUPLICATE_ROLE_MESSAGE,
     NamespaceValidationReport,
     check_global_invariants,
+    shared_agent_roles,
     validate_entries,
 )
 from akgentic.team.models import TeamCard
@@ -272,7 +279,9 @@ class Catalog:
         5. Run ``prepare_for_write`` — ref resolution, class load, Pydantic
            validation, dump, reconcile. ``CatalogValidationError`` propagates
            unchanged.
-        6. Call ``repository.put`` with the prepared entry; return it.
+        6. Reject an agent entry whose role another agent entry of the
+           namespace already holds (``_check_one_agent_per_role``).
+        7. Call ``repository.put`` with the prepared entry; return it.
 
         Args:
             entry: Candidate entry to create. For team entries with a sentinel
@@ -323,6 +332,7 @@ class Catalog:
             self._repository,
             is_namespace_shareable=self._is_namespace_shareable,
         )
+        self._check_one_agent_per_role([prepared], self._repository)
         self._repository.put(prepared)
         return prepared
 
@@ -346,7 +356,10 @@ class Catalog:
            included: under ADR-023 a team's persisted owner is preserved like
            any other, so the old team carve-out (which existed to permit a
            deliberate ownership transfer) no longer has a premise.
-        4. ``repository.put`` + return.
+        4. Reject an agent entry moving onto a role another agent entry of the
+           namespace holds (``_check_one_agent_per_role``); keeping its own
+           role passes.
+        5. ``repository.put`` + return.
 
         ``update`` NEVER mints a namespace; the empty-string / sentinel path
         is exclusive to :meth:`create`.
@@ -377,6 +390,7 @@ class Catalog:
             is_namespace_shareable=self._is_namespace_shareable,
         )
         self._check_ownership(prepared)
+        self._check_one_agent_per_role([prepared], self._repository)
         self._repository.put(prepared)
         return prepared
 
@@ -566,6 +580,11 @@ class Catalog:
             pending_writes=pending_writes,
             dst_namespace=dst_namespace,
             dst_user_id=effective_user_id,
+        )
+        # The pending entries' refs point at ids not written yet, so their
+        # roles resolve through an overlay staging them.
+        self._check_one_agent_per_role(
+            pending_writes, _BundleOverlayRepository(self._repository, pending_writes)
         )
         for entry in pending_writes:
             self._repository.put(entry)
@@ -959,7 +978,7 @@ class Catalog:
         # read has to happen here: ``_apply_atomic_swap`` below destroys the
         # state it reads from. No-op on the community path.
         prepared = self._stamp_bundle_owner(prepared)
-        self._validate_bundle_invariants(prepared, has_header_meta=header.present)
+        self._validate_bundle_invariants(prepared, overlay, has_header_meta=header.present)
         namespace = prepared[0].namespace
         ordered = self._order_bundle_for_put(prepared)
         # The header's metadata is validated up-front so a header-shape
@@ -1216,6 +1235,7 @@ class Catalog:
     def _validate_bundle_invariants(
         self,
         prepared: _list[Entry],
+        repository: EntryRepository,
         *,
         has_header_meta: bool = False,
     ) -> None:
@@ -1231,6 +1251,10 @@ class Catalog:
 
         Args:
             prepared: The prepared bundle entries.
+            repository: The bundle overlay the entries were prepared against,
+                through which the one-agent-per-role check resolves each
+                agent's role — the bundle's refs point at entries not yet
+                persisted.
             has_header_meta: ``True`` when the bundle carries a header with
                 ``present=True`` — the meta entry is hoisted to the header
                 and will be upserted separately, so it counts as an anchor
@@ -1242,7 +1266,13 @@ class Catalog:
         # ``prepared`` is empty only when a caller invokes this directly; the
         # anchor check then reports the missing anchor against the empty name.
         namespace = prepared[0].namespace if prepared else ""
-        errors = check_global_invariants(prepared, namespace, has_header_meta=has_header_meta)
+        errors = check_global_invariants(
+            prepared,
+            namespace,
+            repository,
+            has_header_meta=has_header_meta,
+            is_namespace_shareable=self._is_namespace_shareable,
+        )
         if errors:
             raise CatalogValidationError(errors)
 
@@ -1338,6 +1368,50 @@ class Catalog:
                     f"exactly one kind=meta entry is allowed per namespace"
                 ]
             )
+
+    def _check_one_agent_per_role(
+        self, candidates: _list[Entry], repository: EntryRepository
+    ) -> None:
+        """Refuse a write that leaves one role held by two agent entries of a namespace.
+
+        ``candidates`` are the entries about to be written, all in one
+        namespace. The namespace's persisted agent entries are overlaid with
+        the candidates by id — a candidate replaces its own persisted row, which
+        is what lets an update keep its own role — and the roles are grouped by
+        :func:`~akgentic.catalog.validation.shared_agent_roles`. Only a role
+        whose holders include a candidate refuses: a legacy duplicate the write
+        does not touch never blocks an unrelated write into its namespace.
+
+        A write with no ``kind="agent"`` candidate returns before any
+        repository call.
+
+        Args:
+            candidates: The entries about to be written.
+            repository: The repository roles are resolved through — the
+                catalog's own, or an overlay staging ``candidates`` when their
+                refs point at entries not yet written (``clone``).
+
+        Raises:
+            CatalogValidationError: One message per role the write would
+                share, naming the namespace, the role and every holder.
+        """
+        agents = [c for c in candidates if c.kind == "agent"]
+        if not agents:
+            return
+        namespace = agents[0].namespace
+        persisted = self._repository.list(EntryQuery(namespace=namespace, kind="agent"))
+        merged = {e.id: e for e in persisted} | {c.id: c for c in agents}
+        shared = shared_agent_roles(
+            merged.values(), repository, is_namespace_shareable=self._is_namespace_shareable
+        )
+        candidate_ids = {c.id for c in agents}
+        errors = [
+            DUPLICATE_ROLE_MESSAGE.format(namespace=namespace, role=role, ids=ids)
+            for role, ids in shared.items()
+            if candidate_ids.intersection(ids)
+        ]
+        if errors:
+            raise CatalogValidationError(errors)
 
     def _check_namespace_initialized(self, namespace: str) -> None:
         """Ensure at least one anchor (team or meta) exists in ``namespace``; raise otherwise."""

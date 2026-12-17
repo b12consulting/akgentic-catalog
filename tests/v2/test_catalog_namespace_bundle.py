@@ -98,7 +98,7 @@ def _agent_payload(id: str = "a") -> dict[str, Any]:
         "description": "",
         "skills": [],
         "agent_class": "akgentic.core.agent.Akgent",
-        "config": {"name": id, "role": "r"},
+        "config": {"name": id, "role": id},
         "metadata": {},
     }
 
@@ -270,7 +270,7 @@ class TestImportNamespaceYaml:
             ),
         ]
         with pytest.raises(CatalogValidationError) as exc_info:
-            catalog._validate_bundle_invariants(prepared)
+            catalog._validate_bundle_invariants(prepared, catalog._repository)
         assert any(
             "entry 'rogue' user_id 'bob' != team user_id 'alice'" in e
             for e in exc_info.value.errors
@@ -311,7 +311,7 @@ class TestImportNamespaceYaml:
             ),
         ]
         with pytest.raises(CatalogValidationError) as exc_info:
-            catalog._validate_bundle_invariants(prepared, has_header_meta=True)
+            catalog._validate_bundle_invariants(prepared, catalog._repository, has_header_meta=True)
         assert any(
             "entry 'foreign' has namespace 'ns-elsewhere' but bundle namespace is 'ns-hdr'" in e
             for e in exc_info.value.errors

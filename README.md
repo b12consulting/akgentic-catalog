@@ -345,6 +345,12 @@ src/akgentic/catalog/
 - **Clone atomicity** — `clone` collects every intended write in memory and
   emits them in a single pass; partial failures leave the destination
   untouched.
+- **One agent entry per role** — a namespace holds at most one `agent` entry
+  per role, read from the resolved `AgentCard` (`config.role`, refs followed).
+  `create`, `update`, `clone` and a bundle import refuse a write that would
+  share a role, with `CatalogValidationError` (HTTP 409) naming the role and
+  both entry ids; `validate_namespace` reports an existing duplicate. The same
+  role in two namespaces is allowed.
 
 ## The Entry Model
 
