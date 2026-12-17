@@ -1,7 +1,7 @@
 """Namespace-level validation models and core ``validate_entries`` helper.
 
 This module is the report-format source of truth for catalog namespace
-validation (shard 05). It exposes two Pydantic models and these helpers:
+validation (shard 05). It exposes two Pydantic models and two helper functions:
 
 * :class:`EntryValidationIssue` — per-entry error payload.
 * :class:`NamespaceValidationReport` — the structured report returned by
@@ -15,23 +15,19 @@ validation (shard 05). It exposes two Pydantic models and these helpers:
   (``Catalog._validate_bundle_invariants``) calls it directly and raises on a
   non-empty result, so import and dry-run report the same defect in the same
   words (ADR-020 §D1).
-* :func:`agent_role` / :func:`shared_agent_roles` and
-  :data:`DUPLICATE_ROLE_MESSAGE` — the one-agent-per-role rule, shared with
-  ``Catalog``'s single-entry and clone writes so it is read and worded once.
 
-The module never writes. Every check reads only through ``repository.get``,
-indirectly: per-entry transient validation through
-:func:`akgentic.catalog.resolver.populate_refs`, and the one-agent-per-role
-global check through :func:`agent_role`, which resolves each agent entry to
-read its role. It does NOT import from :mod:`akgentic.catalog.api`; the router
-consumes the report format, not the other way around.
+The module is deliberately repository-agnostic on its per-entry and global
+checks — it only calls ``repository.get`` indirectly through
+:func:`akgentic.catalog.resolver.populate_refs` during transient validation.
+It does NOT import from :mod:`akgentic.catalog.api`; the router consumes the
+report format, not the other way around.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from typing import Any, Final
+from typing import Any
 
 from pydantic import BaseModel, ValidationError, computed_field
 
@@ -43,28 +39,15 @@ from akgentic.catalog.resolver import (
     IsNamespaceShareableFn,
     load_model_type,
     populate_refs,
-    resolve,
 )
 from akgentic.catalog.unknown_keys import UNKNOWN_KEY_MESSAGE, find_unknown_keys
-from akgentic.core.agent_card import AgentCard
 
 __all__ = [
-    "DUPLICATE_ROLE_MESSAGE",
     "EntryValidationIssue",
     "NamespaceValidationReport",
-    "agent_role",
     "check_global_invariants",
-    "shared_agent_roles",
     "validate_entries",
 ]
-
-DUPLICATE_ROLE_MESSAGE: Final[str] = (
-    "namespace '{namespace}' has multiple agent entries with role '{role}': {ids} "
-    "— a role names exactly one agent entry per namespace"
-)
-"""The one wording of the one-agent-per-role rule, shared by the bundle-wide
-collector and ``Catalog``'s single-entry and clone writes. ``ids`` is a sorted
-list of every entry id holding ``role``."""
 
 logger = logging.getLogger(__name__)
 
@@ -156,13 +139,7 @@ def validate_entries(
         )
 
     namespace = entries[0].namespace
-    global_errors = check_global_invariants(
-        entries,
-        namespace,
-        repository,
-        has_header_meta=has_header_meta,
-        is_namespace_shareable=is_namespace_shareable,
-    )
+    global_errors = check_global_invariants(entries, namespace, has_header_meta=has_header_meta)
     entry_issues = _collect_entry_issues(
         entries,
         repository,
@@ -178,12 +155,7 @@ def validate_entries(
 
 
 def check_global_invariants(
-    entries: list[Entry],
-    namespace: str,
-    repository: EntryRepository,
-    *,
-    has_header_meta: bool = False,
-    is_namespace_shareable: IsNamespaceShareableFn | None = None,
+    entries: list[Entry], namespace: str, *, has_header_meta: bool = False
 ) -> list[str]:
     """Return every bundle-wide error for ``entries`` as a flat list.
 
@@ -201,20 +173,13 @@ def check_global_invariants(
             reports the missing anchor.
         namespace: The bundle namespace every entry is measured against —
             conventionally ``entries[0].namespace``.
-        repository: Read-only repository the one-agent-per-role check resolves
-            agent entries through, to read each role off the resolved card —
-            the real repository for persisted state, the bundle overlay for a
-            bundle that is not persisted yet.
         has_header_meta: ``True`` when the bundle's meta entry is hoisted into
             the document header rather than declared in ``entries``. It
             suppresses the *no anchor* error and nothing else.
-        is_namespace_shareable: Forwarded to the role resolution, so a role
-            reached through a cross-namespace ref is read rather than skipped.
 
     Returns:
         Every bundle-wide error, in check order: anchor, meta-singleton,
-        uniform-namespace, uniform-user_id, duplicate-ids, dangling-refs,
-        one-agent-per-role.
+        uniform-namespace, uniform-user_id, duplicate-ids, dangling-refs.
     """
     errors: list[str] = []
     errors.extend(_check_namespace_anchor(entries, namespace, has_header_meta=has_header_meta))
@@ -223,11 +188,6 @@ def check_global_invariants(
     errors.extend(_check_uniform_user_id(entries))
     errors.extend(_check_no_duplicate_ids(entries, namespace))
     errors.extend(_check_dangling_refs(entries, namespace))
-    errors.extend(
-        _check_one_agent_per_role(
-            entries, namespace, repository, is_namespace_shareable=is_namespace_shareable
-        )
-    )
     return errors
 
 
@@ -360,74 +320,6 @@ def _iter_payload_ref_targets(node: Any) -> Iterable[str]:
 
     walk_payload(node, on_ref=_visit)
     return found
-
-
-def agent_role(
-    entry: Entry,
-    repository: EntryRepository,
-    *,
-    is_namespace_shareable: IsNamespaceShareableFn | None = None,
-) -> str | None:
-    """Return the role of the agent card ``entry`` resolves to, or ``None``.
-
-    The role is read off the **resolved** card (``AgentCard.role`` is
-    ``config.role``), never off raw payload keys, so a role reached through a
-    ``__ref__`` reads the same as an inline one. ``None`` means the entry is
-    not compared at all: it is not ``kind="agent"`` (no resolution is
-    attempted), its ``model_type`` is not an :class:`AgentCard`, or it fails to
-    resolve — that failure is reported by the per-entry checks, not here.
-    """
-    if entry.kind != "agent":
-        return None
-    try:
-        obj = resolve(entry, repository, is_namespace_shareable=is_namespace_shareable)
-    except CatalogValidationError:
-        return None
-    return obj.role if isinstance(obj, AgentCard) else None
-
-
-def shared_agent_roles(
-    entries: Iterable[Entry],
-    repository: EntryRepository,
-    *,
-    is_namespace_shareable: IsNamespaceShareableFn | None = None,
-) -> dict[str, list[str]]:
-    """Map every role two or more distinct entry ids hold to those ids, sorted.
-
-    The one grouping of the one-agent-per-role rule. Holders are counted by
-    **distinct id**, so an id declared twice is not also a duplicated role —
-    ``_check_no_duplicate_ids`` owns that defect. The caller scopes
-    ``entries`` to a single namespace; this function never looks at
-    ``namespace``. Roles come back in sorted order.
-    """
-    holders: dict[str, set[str]] = {}
-    for e in entries:
-        role = agent_role(e, repository, is_namespace_shareable=is_namespace_shareable)
-        if role is not None:
-            holders.setdefault(role, set()).add(e.id)
-    return {role: sorted(ids) for role, ids in sorted(holders.items()) if len(ids) > 1}
-
-
-def _check_one_agent_per_role(
-    entries: list[Entry],
-    namespace: str,
-    repository: EntryRepository,
-    *,
-    is_namespace_shareable: IsNamespaceShareableFn | None,
-) -> list[str]:
-    """One error per role two or more agent entries of ``namespace`` hold.
-
-    Only entries of ``namespace`` are compared: a foreign-namespace entry in a
-    bundle is ``_check_uniform_namespace``'s defect, not a role collision.
-    """
-    in_namespace = [e for e in entries if e.namespace == namespace]
-    shared = shared_agent_roles(
-        in_namespace, repository, is_namespace_shareable=is_namespace_shareable
-    )
-    return [
-        DUPLICATE_ROLE_MESSAGE.format(namespace=namespace, role=role, ids=ids)
-        for role, ids in shared.items()
-    ]
 
 
 def _collect_entry_issues(
