@@ -42,7 +42,11 @@ _AGENT_TYPE = "akgentic.core.agent_card.AgentCard"
 _NATIVE_TYPE = "akgentic.catalog.NativeValue"
 
 
-def _card(role: Any, name: str = "agent") -> dict[str, Any]:
+_Role = str | dict[str, str]
+"""An inline role, or a ``__ref__`` marker to one."""
+
+
+def _card(role: _Role, name: str = "agent") -> dict[str, Any]:
     """Return a minimal ``AgentCard`` payload; ``role`` may be a ``__ref__`` marker."""
     return {
         "description": "",
@@ -64,7 +68,7 @@ def _team(namespace: str = _NS) -> Entry:
     )
 
 
-def _agent(id: str, role: Any, namespace: str = _NS) -> Entry:
+def _agent(id: str, role: _Role, namespace: str = _NS) -> Entry:
     return Entry(
         id=id,
         kind="agent",
@@ -277,6 +281,26 @@ class TestRoleThroughRef:
         assert exc_info.value.errors == [_message("Lead", ["lead", "lead-2"])]
         assert repo.get(_NS, "lead-2") is None
 
+    def test_editing_the_referenced_value_is_not_guarded_but_reported(
+        self, catalog_factory: CatalogFactory
+    ) -> None:
+        """Only agent writes are guarded; validation still reports the duplicate."""
+        catalog, _ = catalog_factory()
+        role_value = Entry(
+            id="role-value",
+            kind="prompt",
+            namespace=_NS,
+            user_id=_USER,
+            model_type=_NATIVE_TYPE,
+            payload={"value": "Writer"},
+        )
+        _seed(catalog, _agent("lead", "Lead"))
+        catalog.create(role_value)
+        catalog.create(_agent("writer", {"__ref__": "role-value"}))
+        catalog.update(role_value.model_copy(update={"payload": {"value": "Lead"}}))
+        report = catalog.validate_namespace(_NS)
+        assert report.global_errors == [_message("Lead", ["lead", "writer"])]
+
     def test_a_cross_namespace_role_ref_is_read(self, catalog_factory: CatalogFactory) -> None:
         """The shareable-namespace predicate is threaded, so the ref resolves."""
         catalog, repo = catalog_factory()
@@ -395,3 +419,16 @@ class TestHttp:
             json={"src_namespace": _NS, "src_id": "lead", "dst_namespace": _NS},
         )
         assert response.status_code == 409
+        assert response.json()["errors"] == [_message("Lead", ["lead", "lead-2"])]
+
+    def test_import_duplicate_role_is_409(self, api_client: tuple[Any, Catalog]) -> None:
+        client, catalog = api_client
+        bundle = dump_namespace([_team(), _agent("lead", "Lead"), _agent("lead-2", "Lead")])
+        response = client.post(
+            "/catalog/namespace/import",
+            content=bundle.encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
+        )
+        assert response.status_code == 409
+        assert response.json()["errors"] == [_message("Lead", ["lead", "lead-2"])]
+        assert catalog.list_by_namespace(_NS) == []

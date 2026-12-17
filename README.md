@@ -349,8 +349,10 @@ src/akgentic/catalog/
   per role, read from the resolved `AgentCard` (`config.role`, refs followed).
   `create`, `update`, `clone` and a bundle import refuse a write that would
   share a role, with `CatalogValidationError` (HTTP 409) naming the role and
-  both entry ids; `validate_namespace` reports an existing duplicate. The same
-  role in two namespaces is allowed.
+  every holder's id; `validate_namespace` reports an existing duplicate. The
+  same role in two namespaces is allowed. Only writes of `agent` entries are
+  guarded: editing a non-agent entry an agent's role refs (a `NativeValue`)
+  can still create a duplicate, which `validate_namespace` then reports.
 
 ## The Entry Model
 

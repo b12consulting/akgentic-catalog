@@ -1383,7 +1383,9 @@ class Catalog:
         does not touch never blocks an unrelated write into its namespace.
 
         A write with no ``kind="agent"`` candidate returns before any
-        repository call.
+        repository call. So a write to a non-agent entry an agent's role refs
+        (a ``NativeValue``) is not guarded: it can leave a duplicate, which
+        ``validate_namespace`` reports.
 
         Args:
             candidates: The entries about to be written.
