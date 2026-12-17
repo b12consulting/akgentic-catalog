@@ -207,8 +207,9 @@ def _assert_cycle_surfaces_on_resolve(catalog: Catalog, namespace: str) -> None:
     the moment the second one runs the loop does not exist yet, so it is accepted. The
     cycle surfaces on the next read.
     """
-    catalog.create(_agent_entry(namespace, "agent-a", LEAD_CARD))
-    catalog.create(_agent_entry(namespace, "agent-b", LEAD_CARD))
+    # A role names one agent entry per namespace, so each peer gets its own.
+    catalog.create(_agent_entry(namespace, "agent-a", _peer_card("PeerA")))
+    catalog.create(_agent_entry(namespace, "agent-b", _peer_card("PeerB")))
     _point_metadata_at(catalog, namespace, "agent-b", "agent-a")
     closing = _point_metadata_at(catalog, namespace, "agent-a", "agent-b")
     # The write that closes the loop is accepted, and stored. Assert that rather
@@ -222,6 +223,11 @@ def _assert_cycle_surfaces_on_resolve(catalog: Catalog, namespace: str) -> None:
         assert f"Reference cycle detected at ({namespace}, agent-b)" in str(exc), exc
     else:
         raise AssertionError("a reference cycle resolved instead of raising")
+
+
+def _peer_card(role: str) -> dict[str, Any]:
+    """Return ``LEAD_CARD`` under another role, for the two entries of the cycle."""
+    return {**LEAD_CARD, "config": {"name": f"@{role}", "role": role}}
 
 
 def _point_metadata_at(catalog: Catalog, namespace: str, entry_id: str, target_id: str) -> Entry:

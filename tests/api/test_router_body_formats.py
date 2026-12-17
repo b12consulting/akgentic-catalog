@@ -84,7 +84,7 @@ def _prompt_entry(
             "description": "",
             "skills": [],
             "agent_class": "akgentic.core.agent.Akgent",
-            "config": {"name": entry_id, "role": "r"},
+            "config": {"name": entry_id, "role": entry_id},
             "metadata": {},
         },
     )
