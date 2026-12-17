@@ -37,7 +37,7 @@ def _agent_payload(name: str = "a") -> dict[str, Any]:
         "description": "",
         "skills": [],
         "agent_class": "akgentic.core.agent.Akgent",
-        "config": {"name": name, "role": name},
+        "config": {"name": name, "role": "r"},
         "metadata": {},
     }
 
