@@ -69,8 +69,8 @@ def _make_prompt_entry(
         kind="prompt",
         namespace=namespace,
         user_id=user_id,
-        model_type="akgentic.catalog.models.namespace_meta.NamespaceMeta",
-        payload={"name": id, "description": "", "properties": {}},
+        model_type="akgentic.catalog.NativeValue",
+        payload={"value": id},
     )
 
 

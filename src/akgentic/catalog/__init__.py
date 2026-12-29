@@ -16,10 +16,12 @@ The CLI entry point is re-exported as ``cli_app`` when ``typer`` is available.
 from __future__ import annotations
 
 from akgentic.catalog.allowlist import (
-    BASE_PREFIX,
     ENV_VAR,
+    FRAMEWORK_PREFIXES,
     allowed_prefixes,
+    class_path_violations,
     parse_prefixes,
+    register_classes,
     reset_allowed_prefixes,
     set_allowed_prefixes,
 )
@@ -46,8 +48,8 @@ from akgentic.catalog.resolver import (
 from akgentic.catalog.unknown_keys import find_unknown_keys
 
 __all__ = [
-    "BASE_PREFIX",
     "ENV_VAR",
+    "FRAMEWORK_PREFIXES",
     "NAMESPACE_KEY",
     "REF_KEY",
     "TYPE_KEY",
@@ -64,9 +66,11 @@ __all__ = [
     "UNSET_NAMESPACE",
     "YamlEntryRepository",
     "allowed_prefixes",
+    "class_path_violations",
     "find_unknown_keys",
     "load_model_type",
     "parse_prefixes",
+    "register_classes",
     "populate_refs",
     "prepare_for_write",
     "reconcile_refs",

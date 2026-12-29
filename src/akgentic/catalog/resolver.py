@@ -42,7 +42,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel, ValidationError
 
-from .model_types import enumerate_allowlisted_model_types, load_model_type
+from .model_types import enumerate_allowlisted_model_types, load_entry_class, load_model_type
 from .models.entry import Entry
 from .models.errors import CatalogValidationError
 from .models.native import NativeValue
@@ -264,9 +264,9 @@ def _populate_ref_marker(
     malformed marker with ``CatalogValidationError``; then shareable-flag
     gate (cross-ns only), cycle,
     missing target, ``__type__`` mismatch, non-reserved siblings, recursive
-    population of nested refs inside the target's payload, ``load_model_type``
-    on the target's declared ``model_type``, and ``cls.model_validate`` to
-    build a typed instance.
+    population of nested refs inside the target's payload,
+    :func:`~akgentic.catalog.model_types.load_entry_class` on the target, and
+    ``cls.model_validate`` to build a typed instance.
 
     Order rationale: the shareable-flag gate fires BEFORE the repository
     lookup so a denied cross-ns ref produces the ``"is not shareable"`` error
@@ -319,7 +319,7 @@ def _populate_ref_marker(
         is_namespace_shareable=is_namespace_shareable,
     )
 
-    cls = load_model_type(target.model_type)
+    cls = load_entry_class(target, populated_payload)
     try:
         instance = cls.model_validate(populated_payload)
     except ValidationError as e:
@@ -383,10 +383,10 @@ def resolve(
 ) -> BaseModel:
     """Hydrate ``entry`` into an instance of its declared runtime Pydantic class.
 
-    Composition: ``cls = load_model_type(entry.model_type)``; ``populated =
-    populate_refs(entry.payload, repository, entry.namespace)``; finally
-    ``cls.model_validate(populated)``. Errors from ``load_model_type`` and
-    ``populate_refs`` propagate unchanged (per AC14/AC15). Only the
+    Composition: ``populated = populate_refs(entry.payload, repository,
+    entry.namespace)``; ``cls = load_entry_class(entry, populated)``; finally
+    ``cls.model_validate(populated)``. Errors from ``populate_refs`` and
+    ``load_entry_class`` propagate unchanged (per AC14/AC15). Only the
     Pydantic ``ValidationError`` from ``model_validate`` is converted to
     ``CatalogValidationError``, preserving the original traceback via
     ``raise ... from e`` (AC16).
@@ -407,19 +407,19 @@ def resolve(
         A runtime instance of the class named by ``entry.model_type``.
 
     Raises:
-        CatalogValidationError: From ``load_model_type`` (allowlist, BaseModel,
-            reserved-key checks), from ``populate_refs`` (cycle, missing, type
-            mismatch), or wrapping a ``pydantic.ValidationError`` from
+        CatalogValidationError: From ``populate_refs`` (cycle, missing, type
+            mismatch), from ``load_entry_class`` (allowlist, payload class paths,
+            kind, BaseModel, reserved-key checks), or wrapping a ``pydantic.ValidationError`` from
             ``model_validate`` with the substring ``"Payload does not validate
             against"`` followed by the ``model_type`` string.
     """
-    cls = load_model_type(entry.model_type)
     populated = populate_refs(
         entry.payload,
         repository,
         entry.namespace,
         is_namespace_shareable=is_namespace_shareable,
     )
+    cls = load_entry_class(entry, populated)
     try:
         return cls.model_validate(populated)
     except ValidationError as e:
@@ -504,8 +504,9 @@ def prepare_for_write(
 
     1. ``resolved = populate_refs(entry.payload, repo, entry.namespace)``
        — surfaces missing target, ``__type__`` mismatch, and cycle errors.
-    2. ``cls = load_model_type(entry.model_type)``
-       — surfaces allowlist / reserved-key / non-BaseModel errors.
+    2. ``cls = load_entry_class(entry, resolved)``
+       — surfaces allowlist / kind / reserved-key / non-BaseModel errors, and
+       any class path in the payload that may not be loaded.
     3. ``obj = cls.model_validate(resolved)``
        — ``ValidationError`` is converted to ``CatalogValidationError`` with
        the substring ``"Payload does not validate against"`` and the
@@ -542,7 +543,7 @@ def prepare_for_write(
         entry.namespace,
         is_namespace_shareable=is_namespace_shareable,
     )
-    cls = load_model_type(entry.model_type)
+    cls = load_entry_class(entry, resolved)
     obj = _validate_payload(cls, resolved, entry.model_type)
     # ``exclude_unset=True`` is load-bearing for intent preservation: this dump
     # is what ``reconcile_refs`` persists, so dumping defaults would write every

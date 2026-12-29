@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from pydantic import BaseModel
 
+from akgentic.catalog import model_types
 from akgentic.catalog.allowlist import ENV_VAR, reset_allowed_prefixes
 from akgentic.catalog.catalog import Catalog
 from akgentic.catalog.models.entry import Entry, EntryKind
@@ -231,6 +232,22 @@ def _seed_meta(
     )
 
 
+def _accept_in_every_kind(monkeypatch: pytest.MonkeyPatch, classes: list[object]) -> None:
+    """Let an entry of any kind hold one of these throwaway classes, for this test only.
+
+    Most tests need a payload class with one or two fields, not a real card, and the
+    kind of their entry is what they are about. Only the classes passed here are
+    exempt: an entry holding the wrong framework class still fails. The tests of the
+    kind rule itself do not register their classes through this module.
+    """
+    accepts = model_types._kind_accepts
+    monkeypatch.setattr(
+        model_types,
+        "_kind_accepts",
+        lambda kind, cls: any(cls is c for c in classes) or accepts(kind, cls),
+    )
+
+
 def register_test_module(
     monkeypatch: pytest.MonkeyPatch,
     module_name: str,
@@ -261,6 +278,7 @@ def register_test_module(
     for name, value in attributes.items():
         setattr(module, name, value)
     monkeypatch.setitem(sys.modules, module_name, module)
+    _accept_in_every_kind(monkeypatch, list(attributes.values()))
     return module_name
 
 
@@ -269,21 +287,21 @@ def register_akgentic_test_module(
     suffix: str,
     **attributes: Any,
 ) -> str:
-    """Register a throwaway module under ``sys.modules["akgentic.<suffix>"]``.
+    """Register a throwaway module under ``sys.modules["akgentic.catalog.<suffix>"]``.
 
     Thin shorthand over :func:`register_test_module` for the common case of a
     module inside the framework namespace.
 
     Args:
         monkeypatch: Pytest's ``monkeypatch`` fixture.
-        suffix: The portion after ``"akgentic."`` used as the module name.
+        suffix: The portion after ``"akgentic.catalog."`` used as the module name.
         **attributes: Names to attach to the module (classes, functions, …).
 
     Returns:
-        The fully-qualified module name (``"akgentic.<suffix>"``) so tests can
+        The fully-qualified module name (``"akgentic.catalog.<suffix>"``) so tests can
         build class paths off it.
     """
-    return register_test_module(monkeypatch, f"akgentic.{suffix}", **attributes)
+    return register_test_module(monkeypatch, f"akgentic.catalog.{suffix}", **attributes)
 
 
 # --------------------------------------------------------------------------- #

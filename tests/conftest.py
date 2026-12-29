@@ -49,6 +49,24 @@ if TYPE_CHECKING:
     from akgentic.catalog.catalog import Catalog
 
 
+UNASKED_CONTENT_TYPES: list[str | None] = [
+    None,
+    "text/plain",
+    "application/x-www-form-urlencoded",
+    "multipart/form-data",
+]
+"""What a browser lets another site's page post without asking the server (CORS).
+
+No ``Content-Type`` at all, or one of these three. The router must refuse a body
+sent under any of them.
+"""
+
+
+def content_type_header(content_type: str | None) -> dict[str, str]:
+    """The headers of a request declaring ``content_type``, or declaring nothing."""
+    return {} if content_type is None else {"Content-Type": content_type}
+
+
 def team_payload(
     *,
     name: str = "team",

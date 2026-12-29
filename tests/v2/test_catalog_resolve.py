@@ -292,8 +292,7 @@ class TestLoadTeamMisconfigured:
         catalog = Catalog(fake)
         with pytest.raises(CatalogValidationError) as exc:
             catalog.load_team("ns-wrong")
-        msg = str(exc.value)
-        assert "expected TeamCard" in msg
+        assert "kind 'team' does not accept" in str(exc.value)
 
 
 def _put_team_entry(

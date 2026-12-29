@@ -131,13 +131,13 @@ class TestFindUnknownKeys:
     def test_explicit_path_prefixes_every_finding(self) -> None:
         assert find_unknown_keys({"nmae": 1}, {}, path="tools[0]") == ["tools[0].nmae"]
 
-    @pytest.mark.parametrize("sentinel", ["__ref__", "__type__", "__namespace__", "__model__"])
+    @pytest.mark.parametrize("sentinel", ["__ref__", "__type__", "__namespace__"])
     def test_exempt_keys_never_reported_at_root(self, sentinel: str) -> None:
         # `__ref__` at the root makes the dict a ref marker, which short-circuits
-        # to []; the other three must be skipped key-by-key.
+        # to []; the other two must be skipped key-by-key.
         assert find_unknown_keys({sentinel: "x"}, {}) == []
 
-    @pytest.mark.parametrize("sentinel", ["__type__", "__namespace__", "__model__"])
+    @pytest.mark.parametrize("sentinel", ["__type__", "__namespace__"])
     def test_exempt_keys_never_reported_when_nested(self, sentinel: str) -> None:
         authored = {"llm": {sentinel: "x", "provider": "openai"}}
         dumped = {"llm": {"provider": "openai"}}

@@ -77,7 +77,7 @@ def _check_allowlist(v: str) -> str:
 AllowlistedPath = Annotated[str, AfterValidator(_check_allowlist)]
 """Dotted class path constrained to the configured prefix allowlist.
 
-Used by ``Entry.model_type``. ``akgentic.`` is always allowed; a deployment may
+Used by ``Entry.model_type``. The framework packages are always allowed; a deployment may
 widen the set (see ``akgentic.catalog.allowlist``). The check fires at Pydantic
 validation time — construction of an ``Entry`` with a non-allowlisted path
 raises ``pydantic.ValidationError`` before any import side effect runs.
@@ -112,9 +112,9 @@ class Entry(BaseModel):
         description=(
             "Dotted path to the Pydantic BaseModel class that validates payload. "
             "Restricted at the annotation layer to the configured prefix "
-            "allowlist — akgentic. is always allowed and a deployment may widen "
-            "the set; resolver adds BaseModel and reserved-key checks at "
-            "resolve time."
+            "allowlist: the framework packages are always allowed and a deployment "
+            "may widen the set. The resolver adds the checks that need the class "
+            "(it suits the entry's kind, is a BaseModel, has no reserved key)."
         ),
     )
     description: str = Field(

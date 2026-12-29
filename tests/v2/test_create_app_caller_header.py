@@ -25,7 +25,6 @@ from ..conftest import team_payload
 from .conftest import make_meta_entry
 
 _TEAM_TYPE = "akgentic.team.models.TeamCard"
-_NAMESPACE_META_TYPE = "akgentic.catalog.models.namespace_meta.NamespaceMeta"
 
 
 def _seed_team(catalog: Catalog, namespace: str, user_id: str) -> None:
@@ -48,8 +47,8 @@ def _seed_prompt(catalog: Catalog, namespace: str, id: str, user_id: str) -> Non
             kind="prompt",
             namespace=namespace,
             user_id=user_id,
-            model_type=_NAMESPACE_META_TYPE,
-            payload={"name": id, "description": "", "properties": {}},
+            model_type="akgentic.catalog.NativeValue",
+            payload={"value": id},
         )
     )
 

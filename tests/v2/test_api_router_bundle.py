@@ -110,6 +110,7 @@ class TestNamespaceImport:
         response = client.post(
             "/catalog/namespace/import",
             content=b"{{{ not yaml }",
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 422
         assert "failed to parse bundle YAML" in response.json()["detail"]
@@ -133,6 +134,7 @@ class TestNamespaceImport:
         response = client.post(
             "/catalog/namespace/import",
             content=_yaml.safe_dump(doc).encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 409
         assert any("has no team entry and no meta entry" in e for e in response.json()["errors"])
@@ -181,6 +183,7 @@ class TestNamespaceImport:
         response = client.post(
             "/catalog/namespace/import",
             content=_yaml.safe_dump(doc).encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 409
         assert any(
@@ -193,6 +196,7 @@ class TestNamespaceImport:
         response = client.post(
             "/catalog/namespace/import",
             content=b"\xff\xfe\xfd",
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 400
         assert "UTF-8" in response.json()["detail"]
@@ -214,8 +218,8 @@ class TestNamespaceBundleRoundTrip:
                 kind="tool",
                 namespace="ns-a",
                 user_id="alice",
-                model_type=_AGENT_TYPE,
-                payload=_agent_payload("tool_x"),
+                model_type="akgentic.tool.search.SearchTool",
+                payload={},
             )
         )
 
@@ -238,15 +242,16 @@ class TestNamespaceBundleRoundTrip:
                 },
                 "tool_y": {
                     "kind": "tool",
-                    "model_type": _AGENT_TYPE,
+                    "model_type": "akgentic.tool.search.SearchTool",
                     "description": "",
-                    "payload": _agent_payload("tool_y"),
+                    "payload": {},
                 },
             },
         }
         response = client.post(
             "/catalog/namespace/import",
             content=_yaml.safe_dump(doc).encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 201
 
@@ -280,6 +285,7 @@ def test_router_namespace_import_malformed_yaml_returns_422(
     response = client.post(
         "/catalog/namespace/import",
         content=b"{{{ still : not : yaml",
+        headers={"Content-Type": "application/yaml"},
     )
     assert response.status_code == 422
     assert "failed to parse bundle YAML" in response.json()["detail"]

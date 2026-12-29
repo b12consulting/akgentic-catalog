@@ -39,9 +39,10 @@ validation alias, which Pydantic records, rather than a renaming validator.
 Deliberately **not** reported (each is a key the write path keeps, so nothing
 is lost):
 
-* the sentinel keys ``__ref__`` / ``__type__`` / ``__namespace__``, plus the
-  ``__model__`` polymorphic tag emitted by ``akgentic-core``'s serializer —
-  exempt at every depth, not only at the root;
+* the sentinel keys ``__ref__`` / ``__type__`` / ``__namespace__``, exempt at
+  every depth, not only at the root. The ``__model__`` tag of ``akgentic-core``'s
+  serializer is not among them: a catalog payload that carries one is refused
+  before this check (:func:`akgentic.catalog.allowlist.class_path_violations`);
 * the interior of a ref marker (a dict carrying ``__ref__``) — a marker is a
   pure pointer with no interior, and the resolver refuses any key beyond the
   sentinels, so there is nothing here to report;
@@ -62,17 +63,7 @@ __all__ = [
 ]
 
 
-_MODEL_KEY: Final[str] = "__model__"
-"""Polymorphic FQCN tag stamped by ``akgentic.core``'s ``SerializableBaseModel``.
-
-Stripped by that package's before-validator, so it never reaches
-``__pydantic_fields_set__`` and would otherwise read as an unknown key on any
-payload pasted from a serialized dump. Declared here rather than imported:
-``akgentic-catalog`` does not participate in the ``__model__`` protocol and
-must not grow a dependency on it for the sake of one exemption.
-"""
-
-EXEMPT_KEYS: Final[frozenset[str]] = frozenset({REF_KEY, TYPE_KEY, NAMESPACE_KEY, _MODEL_KEY})
+EXEMPT_KEYS: Final[frozenset[str]] = frozenset({REF_KEY, TYPE_KEY, NAMESPACE_KEY})
 """The one notion of "a key we never report", at any depth of any authored tree.
 
 Read by the walk below, which skips these keys at every level of the payload.

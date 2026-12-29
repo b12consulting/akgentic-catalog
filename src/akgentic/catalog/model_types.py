@@ -6,13 +6,12 @@ half — the import gate and the picker's ``sys.modules`` walk — buried in the
 resolver, a module about refs. This module holds that other half.
 
 The split with ``allowlist.py`` is deliberate and one-directional:
-``allowlist`` owns the *prefix predicate* and imports nothing first-party;
-this module owns everything that *acts* on it (importing a class, checking it,
-walking loaded modules for candidates) and depends on ``allowlist``,
-``models/errors`` and ``refs`` alone. Merging the two would drag
+``allowlist`` owns the *path policy* and imports nothing first-party; this
+module owns everything that *acts* on it (importing a class, checking it against
+the entry's kind, walking loaded modules for candidates). Merging the two would drag
 ``import_class`` and a ``sys.modules`` walk onto ``allowlist``'s leaf.
 
-``resolver`` re-exports both public names at module level, which is the import
+``resolver`` re-exports the two path-based names at module level, which is the import
 path every consumer in this package and downstream uses — ``GET
 /catalog/model_types`` and the ``ak-catalog model-types`` verb among them.
 """
@@ -20,20 +19,48 @@ path every consumer in this package and downstream uses — ``GET
 from __future__ import annotations
 
 import sys
-from typing import Any
+from typing import Any, Final
 
 from pydantic import BaseModel
 
+from akgentic.core.agent_card import AgentCard
 from akgentic.core.utils.deserializer import import_class
+from akgentic.team.models import TeamCard
+from akgentic.tool.core import ToolCard
 
-from .allowlist import allowed_prefixes, prefix_violation
+from .allowlist import (
+    FRAMEWORK_PREFIXES,
+    allowed_prefixes,
+    class_path_violations,
+    is_declared_class,
+    prefix_violation,
+    registered_classes,
+)
+from .models.entry import Entry, EntryKind
 from .models.errors import CatalogValidationError
+from .models.namespace_meta import NamespaceMeta
 from .refs import RESERVED_REF_KEYS
 
 __all__ = [
     "enumerate_allowlisted_model_types",
+    "load_entry_class",
     "load_model_type",
 ]
+
+_CARDS: Final[tuple[type[BaseModel], ...]] = (TeamCard, AgentCard, ToolCard)
+
+_KIND_BASES: Final[dict[EntryKind, tuple[type[BaseModel], ...]]] = {
+    "team": (TeamCard,),
+    "agent": (AgentCard,),
+    "tool": (ToolCard,),
+    "meta": (NamespaceMeta,),
+    "model": _CARDS,
+    "prompt": _CARDS,
+}
+"""The base classes each kind accepts, subclasses included."""
+
+_VECTOR_STORE_PARAM: Final[str] = "akgentic.tool.vector_store.protocol.VectorStoreParam"
+"""The one ``tool`` payload that is not a card: a store shared between tools."""
 
 
 def load_model_type(path: str) -> type[BaseModel]:
@@ -88,6 +115,60 @@ def load_model_type(path: str) -> type[BaseModel]:
     return cls
 
 
+def load_entry_class(entry: Entry, populated: Any) -> type[BaseModel]:
+    """Return the class that validates ``entry``, once everything it names is allowed.
+
+    Call it with the populated payload, right before ``model_validate``: that call
+    imports the classes the payload names, so this is the last point where they can
+    be refused.
+
+    Args:
+        entry: The entry whose payload is about to be validated.
+        populated: ``entry.payload`` with its refs populated.
+
+    Returns:
+        The class named by ``entry.model_type``.
+
+    Raises:
+        CatalogValidationError: If the payload names a class it may not (every
+            occurrence is listed, and nothing was imported), if
+            :func:`load_model_type` refuses ``entry.model_type``, or if the class
+            is not one ``entry.kind`` accepts.
+    """
+    violations = class_path_violations(populated, allow_model_tag=False)
+    if violations:
+        raise CatalogValidationError([f"entry '{entry.id}': {v}" for v in violations])
+    cls = load_model_type(entry.model_type)
+    if not _kind_accepts(entry.kind, cls):
+        message = f"entry '{entry.id}': kind '{entry.kind}' does not accept '{entry.model_type}'"
+        if _own_path(cls) != entry.model_type:
+            message += f" (the class's own path is '{_own_path(cls)}')"
+        raise CatalogValidationError([message])
+    return cls
+
+
+def _own_path(cls: type) -> str:
+    """The path where ``cls`` is defined: a class has several import paths, but one of these."""
+    return f"{cls.__module__}.{cls.__qualname__}"
+
+
+def _kind_accepts(kind: EntryKind, cls: type[BaseModel]) -> bool:
+    """Whether ``cls`` may be the payload class of an entry of this kind.
+
+    ``model`` and ``prompt`` also take any model *defined* in a framework package, or
+    declared by the deployment. The own path matters: a framework module also holds the
+    third-party classes it imports.
+    """
+    if issubclass(cls, _KIND_BASES[kind]):
+        return True
+    path = _own_path(cls)
+    if kind == "tool":
+        return path == _VECTOR_STORE_PARAM
+    return kind in ("model", "prompt") and (
+        path.startswith(FRAMEWORK_PREFIXES) or is_declared_class(path)
+    )
+
+
 def _matches_policy(dotted_name: str, prefixes: tuple[str, ...]) -> bool:
     """Return whether ``dotted_name`` sits under any allowed prefix.
 
@@ -109,8 +190,8 @@ def enumerate_allowlisted_model_types() -> list[str]:
 
     Walks a snapshot of ``sys.modules`` keeping every module whose name sits
     under one of the prefixes returned by
-    :func:`akgentic.catalog.allowlist.allowed_prefixes` — ``akgentic.*`` by
-    default, plus whatever the deployment configured. Nothing is imported:
+    :func:`akgentic.catalog.allowlist.allowed_prefixes` — the framework
+    packages by default, plus whatever the deployment configured. Nothing is imported:
     enumeration reports what is already in ``sys.modules`` and nothing else, so
     widening the prefix policy never triggers a module import.
 
@@ -142,6 +223,7 @@ def enumerate_allowlisted_model_types() -> list[str]:
         if module is None or not _matches_policy(module_name, prefixes):
             continue
         _collect_allowlisted(module, results, prefixes)
+    results.update(_own_path(cls) for cls in registered_classes() if issubclass(cls, BaseModel))
     return sorted(results)
 
 

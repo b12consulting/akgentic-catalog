@@ -284,6 +284,7 @@ class TestNamespaceRoutesUnaffected:
         response = client.post(
             "/catalog/namespace/validate",
             content=_yaml.safe_dump(doc, sort_keys=False).encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 200
 
