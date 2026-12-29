@@ -1,6 +1,6 @@
 [project]
 name = "akgentic-catalog"
-version = "2.3.1"
+version = "2.4.0"
 description = "Collaborative agent patterns for the Akgentic framework"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -22,9 +22,9 @@ keywords = ["ai", "catalog", "collaboration", "pydantic"]
 dependencies = [
     "pydantic>=2.5",
     "pyyaml>=6.0",
-    "akgentic-core>=1.5.15",
+    "akgentic-core>=1.6.1",
     "akgentic-tool>=1.13.0",
-    "akgentic-team>=1.13.0",
+    "akgentic-team>=1.14.2",
 ]
 
 [project.optional-dependencies]

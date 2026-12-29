@@ -9,8 +9,7 @@ this file focuses on:
 
 * OpenAPI schema advertises both request bodies (AC #1, #2).
 * Missing body produces a consistent HTTP 422 (AC #8).
-* Mismatched / missing ``Content-Type`` header still processes the body
-  (AC #9 — ``media_type`` is documentation, not enforcement).
+* A body not declared as YAML is refused with a 415, and nothing is written.
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from akgentic.catalog.catalog import Catalog  # noqa: E402
 
-from ..conftest import team_payload  # noqa: E402
+from ..conftest import UNASKED_CONTENT_TYPES, content_type_header, team_payload  # noqa: E402
 
 _TEAM_TYPE = "akgentic.team.models.TeamCard"
 _AGENT_TYPE = "akgentic.core.agent_card.AgentCard"
@@ -118,58 +117,54 @@ class TestMissingBody:
         assert response.status_code == 422
 
 
-# --- AC #9: Content-Type header is documentation, not enforcement -----------
+# --- A bundle must be declared as YAML ---------------------------------------
 
 
-class TestContentTypeNotEnforced:
-    """A valid bundle is processed under any non-JSON Content-Type.
+class TestABundleMustBeDeclaredAsYaml:
+    """A valid bundle is read under a YAML ``Content-Type``, and under no other.
 
-    FastAPI's ``Body(bytes, media_type=...)`` reads the raw body when the
-    request's ``Content-Type`` is anything other than ``application/json``;
-    for ``application/json`` FastAPI interposes JSON parsing regardless of
-    the ``media_type`` declaration. The ``application/json`` clash is a
-    FastAPI invariant — not a handler-level contract — and is not exercised
-    here. The tests below verify the remaining "header is not enforced"
-    surface: ``application/yaml`` (declared default), ``text/plain``
-    (mismatched but tolerated), and the httpx default (no explicit header).
+    FastAPI's ``Body(bytes, media_type=...)`` documents the type and enforces
+    nothing: it hands the handler the raw body under any non-JSON type. The
+    handlers check it themselves.
     """
 
-    def test_import_accepts_text_plain_content_type(
-        self, api_client: tuple[TestClient, Catalog]
+    @pytest.mark.parametrize(
+        "content_type",
+        ["application/yaml", "application/x-yaml", "application/yaml; charset=utf-8"],
+    )
+    def test_import_accepts_a_yaml_content_type(
+        self, content_type: str, api_client: tuple[TestClient, Catalog]
     ) -> None:
         client, _ = api_client
-        yaml_text = _build_bundle(namespace="ns-body-imp-ct")
         response = client.post(
             "/catalog/namespace/import",
-            content=yaml_text.encode("utf-8"),
-            headers={"Content-Type": "text/plain"},
+            content=_build_bundle(namespace="ns-body-imp-yaml").encode("utf-8"),
+            headers={"Content-Type": content_type},
         )
         assert response.status_code == 201
         assert {e["id"] for e in response.json()} == {"team", "a"}
 
-    def test_validate_accepts_text_plain_content_type(
-        self, api_client: tuple[TestClient, Catalog]
+    @pytest.mark.parametrize("content_type", UNASKED_CONTENT_TYPES, ids=str)
+    def test_import_refuses_what_a_browser_sends_unasked_and_writes_nothing(
+        self, content_type: str | None, api_client: tuple[TestClient, Catalog]
     ) -> None:
-        client, _ = api_client
-        yaml_text = _build_bundle(namespace="ns-body-val-ct")
-        response = client.post(
-            "/catalog/namespace/validate",
-            content=yaml_text.encode("utf-8"),
-            headers={"Content-Type": "text/plain"},
-        )
-        assert response.status_code == 200
-        assert response.json()["ok"] is True
-
-    def test_import_accepts_default_content_type(
-        self, api_client: tuple[TestClient, Catalog]
-    ) -> None:
-        """httpx's default Content-Type for ``content=bytes`` is not JSON — the
-        handler must still accept the body verbatim.
-        """
-        client, _ = api_client
-        yaml_text = _build_bundle(namespace="ns-body-imp-noct")
+        client, catalog = api_client
         response = client.post(
             "/catalog/namespace/import",
-            content=yaml_text.encode("utf-8"),
+            content=_build_bundle(namespace="ns-body-imp-ct").encode("utf-8"),
+            headers=content_type_header(content_type),
         )
-        assert response.status_code == 201
+        assert response.status_code == 415
+        assert catalog.list_by_namespace("ns-body-imp-ct") == []
+
+    @pytest.mark.parametrize("content_type", UNASKED_CONTENT_TYPES, ids=str)
+    def test_validate_refuses_what_a_browser_sends_unasked(
+        self, content_type: str | None, api_client: tuple[TestClient, Catalog]
+    ) -> None:
+        client, _ = api_client
+        response = client.post(
+            "/catalog/namespace/validate",
+            content=_build_bundle(namespace="ns-body-val-ct").encode("utf-8"),
+            headers=content_type_header(content_type),
+        )
+        assert response.status_code == 415

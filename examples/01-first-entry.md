@@ -61,8 +61,8 @@ Two properties are worth noticing in the script:
 - The check runs at **`Entry(...)` construction** and raises `pydantic.ValidationError`
   with `outside allowlist` in the message. No `Catalog`, no repository, no import — a
   disallowed path never becomes an `Entry` in the first place.
-- `akgentic.` is always allowed. Widening the set is a deployment decision, and example
-  `06` is where that is shown.
+- Six framework packages are always allowed. Widening the set is a deployment decision,
+  and example `06` is where that is shown.
 
 ## The anchor rule
 

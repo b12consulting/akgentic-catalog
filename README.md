@@ -53,9 +53,9 @@ Key properties:
 
 - **Unified `Entry` model** — one Pydantic shape for every kind of
   configuration. `kind` is a closed set of six — `team`, `agent`, `tool`,
-  `prompt`, `model` and `meta` — while what an entry may *hold* is open: any
-  Pydantic class whose `model_type` resolves through the configured prefix
-  allowlist (`akgentic.` always, widenable per deployment).
+  `prompt`, `model` and `meta` — and each kind says which Pydantic classes an
+  entry may *hold*, from the framework packages or from those the deployment adds
+  to the allowlist.
 - **One namespace, one agent team.** The namespace is the core organising
   principle, not a folder: it holds a team card plus the agents, tools, prompts
   and models that team is built from. `__ref__` resolution is namespace-bounded
@@ -153,7 +153,7 @@ catalog.create(Entry(
 
 catalog.create(Entry(
     id="case-ingestion",
-    kind="tool",
+    kind="model",
     namespace="acme-prod",
     user_id="u1",
     model_type="acme.core.models.CaseIngestionConfig",
@@ -165,7 +165,7 @@ config.batch_size   # 200 — a CaseIngestionConfig, with the ref spliced in
 ```
 
 Both writes assume `acme-prod` is already anchored by a `team` or `_meta` entry,
-and that `acme.core.models.` has been added to the `model_type` allowlist — see
+and that `acme.core.models.CaseIngestionConfig` is on the allowlist — see
 [Registering customer model types](#registering-customer-model-types). That is
 the whole contract: your model is the schema, the entry is the row, and a
 `__ref__` is how one row reuses another.
@@ -372,12 +372,32 @@ Entry(
 `akgentic.catalog`, is the `Literal` alias of those six values — a type to
 annotate your own code with, not an enum with members to reference.
 
-`model_type` is a dotted path to a Pydantic `BaseModel` subclass whose
-prefix is on the configured allowlist — `akgentic.` always, plus whatever
-the deployment authorized (see
-[Registering customer model types](#registering-customer-model-types)). The
-resolver calls `akgentic.catalog.model_types.load_model_type` to materialize
-it. Payloads validate against that class at create/update time.
+`model_type` is a dotted path to a Pydantic `BaseModel` subclass from an
+allowed package: `akgentic.core`, `.llm`, `.tool`, `.agent`, `.team` and
+`.catalog` always, plus whatever the deployment authorized (see
+[Registering customer model types](#registering-customer-model-types)).
+Payloads validate against that class at create/update time.
+
+The class must also be one the `kind` accepts:
+
+| `kind` | Accepted classes |
+|---|---|
+| `team` | `TeamCard` and its subclasses |
+| `agent` | `AgentCard` and its subclasses |
+| `tool` | `ToolCard` and its subclasses, `VectorStoreParam` |
+| `meta` | `NamespaceMeta` and its subclasses |
+| `model`, `prompt` | the three cards and their subclasses, any model defined in a framework package, and those the deployment declares |
+
+### Class paths inside a payload
+
+Validating a payload imports the classes it names, so they are held to the same
+allowlist, at any depth and before anything is imported: a `__type__` tag, an
+`agent_class` or `message_class`, and a `strategy` that contains a dot (without
+one it is a registered id, such as `summarize`). A `__model__` tag is always
+refused; write a polymorphic value as a `__ref__` to its own entry.
+
+This holds for every write, import and validation, and again each time a stored
+entry is resolved.
 
 ## Unknown keys are errors
 
@@ -402,8 +422,8 @@ entries](#sharing-scalars-between-entries).
 
 **Deleting a key remains the supported way to reset a field to its default.**
 An absent key and a misprinted one are different intents; only the second is an
-error. The `__ref__` / `__type__` / `__namespace__` sentinels and the
-`__model__` polymorphic tag are exempt at every depth.
+error. The `__ref__` / `__type__` / `__namespace__` sentinels are exempt at
+every depth.
 
 Two known gaps. `Catalog.clone` copies a source payload byte-for-byte and
 bypasses this gate, so a cloned entry can still carry an unknown key and fails
@@ -414,21 +434,39 @@ across your namespaces is the way to find them first.
 
 ## Registering customer model types
 
-`model_type` prefixes are a deployment policy. `akgentic.` is always
-allowed and is never removable; configuration only widens the set. Point
-`AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES` at your own namespace — as a
-comma-separated list or a JSON array, both parse identically — and catalog
-entries may name your classes:
+The classes an entry may name are a deployment policy. The six framework
+packages are always allowed and never removable. Declare your own classes at
+startup, before the first `Entry` is built, in the server and in every worker:
+
+```python
+from akgentic.catalog import register_classes
+
+register_classes(AcmeAgent, AcmeAgentConfig, AcmeSearchTool, AcmeMessage)
+```
+
+Each class is allowed alone, by any path that leads to it in a loaded module.
+List every class a catalog or a team card names, an agent's config and its nested
+models included. A refusal names the missing one.
+
+The `ak-catalog` CLI runs none of your code, so it reads
+`AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES` instead, comma-separated or as a JSON
+array. The server and the workers read it too. Each item is one of two things:
+
+- **a module prefix**, such as `acme.core.tools.`: entries may name your cards
+  (subclasses of `ToolCard`, `AgentCard`, `TeamCard`) and your agent classes from it;
+- **the full path of one class**, such as `acme.core.models.CaseIngestionConfig`:
+  a `model` or `prompt` entry may hold that class, though it derives from no card.
+  Give the path of the module that defines it, not one that re-exports it.
 
 ```bash
 # Comma-separated — or, equivalently, a JSON array:
-export AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES=acme.core.models.,contoso.models.
-export AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES='["acme.core.models.","contoso.models."]'
+export AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES=acme.core.tools.,acme.core.models.CaseIngestionConfig
+export AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES='["acme.core.tools.","acme.core.models.CaseIngestionConfig"]'
 ```
 
 ```yaml
 id: case-ingestion
-kind: tool
+kind: model
 namespace: acme-prod
 user_id: anonymous
 model_type: acme.core.models.CaseIngestionConfig
@@ -436,15 +474,23 @@ description: Case ingestion settings
 payload: { source: sftp, batch_size: 200 }
 ```
 
-**Prefer the narrowest prefix** — `acme.core.models.`, not `acme.`: every
+**Prefer the narrowest prefix** — `acme.core.tools.`, not `acme.`: every
 module under an allowed prefix becomes something a catalog entry can cause
 to be imported, so a prefix is a blast radius, not just a gate. **Give
 every process the same value** — server, worker, and CLI — or one process
 will accept an entry another refuses to resolve. The setting is
 startup-only, process-wide, and never reachable from the HTTP surface;
-`set_allowed_prefixes(["acme.core.models."])` from `akgentic.catalog`,
-called during startup wiring before the first `Entry` is constructed or
-resolved, is the in-code equivalent.
+`set_allowed_prefixes([...])` from `akgentic.catalog`, called during startup
+wiring before the first `Entry` is constructed or resolved, is the in-code
+equivalent.
+
+**Upgrading from 2.3 or earlier.** The whole of `akgentic.` used to be allowed, and a `kind`
+accepted any model. Now the class paths inside payloads are checked too, so list
+the packages of your own agent classes, and name each of your models that derives
+from no card. Then run `ak-catalog validate` on your namespaces: it reports every
+entry the new rules refuse. One false alarm is possible: a key named `strategy`
+whose text contains a dot, for example a prompt parameter holding a sentence, is read
+as a class path. Rename the key.
 
 ## Storage Backends
 
@@ -720,7 +766,14 @@ Error responses map catalog exceptions to HTTP:
 |--------|-----------------------------------------|
 | `404`  | `EntryNotFoundError`                    |
 | `409`  | `CatalogValidationError`                |
+| `415`  | Body not declared as JSON or YAML       |
 | `422`  | Pydantic `ValidationError` on payload   |
+
+Every request body must say what it is: `Content-Type: application/json` or
+`application/yaml` for an entry, `application/yaml` for a namespace bundle. A body
+with no type, or with a form or text type, is refused. A browser lets any web page
+post those to any server without asking; for JSON and YAML it asks the server first
+(CORS).
 
 See `src/akgentic/catalog/api/router.py` for the full endpoint surface
 (CRUD per kind, namespace bundle export/import, schema, resolve, validate).

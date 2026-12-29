@@ -9,6 +9,7 @@ import pytest
 from pydantic import BaseModel, field_validator
 
 from akgentic.catalog import resolver as resolver_module
+from akgentic.catalog.models.entry import Entry
 from akgentic.catalog.models.errors import CatalogValidationError
 from akgentic.catalog.resolver import populate_refs, prepare_for_write
 
@@ -29,16 +30,16 @@ class TestPipelineOrdering:
         call_log: list[str] = []
 
         real_populate = resolver_module.populate_refs
-        real_load = resolver_module.load_model_type
+        real_load = resolver_module.load_entry_class
         real_reconcile = resolver_module.reconcile_refs
 
         def spy_populate(node: Any, repo: Any, ns: str, visiting: Any = None, **kwargs: Any) -> Any:
             call_log.append("populate_refs")
             return real_populate(node, repo, ns, visiting, **kwargs)
 
-        def spy_load(path: str) -> Any:
-            call_log.append("load_model_type")
-            return real_load(path)
+        def spy_load(entry: Entry, populated: Any) -> Any:
+            call_log.append("load_entry_class")
+            return real_load(entry, populated)
 
         original_validate = Simple.model_validate.__func__  # type: ignore[attr-defined]
 
@@ -51,7 +52,7 @@ class TestPipelineOrdering:
             return real_reconcile(inp, dumped)
 
         monkeypatch.setattr(resolver_module, "populate_refs", spy_populate)
-        monkeypatch.setattr(resolver_module, "load_model_type", spy_load)
+        monkeypatch.setattr(resolver_module, "load_entry_class", spy_load)
         monkeypatch.setattr(resolver_module, "reconcile_refs", spy_reconcile)
         monkeypatch.setattr(Simple, "model_validate", classmethod(spy_validate))
 
@@ -72,14 +73,14 @@ class TestPipelineOrdering:
                 firsts.append(step)
         assert firsts == [
             "populate_refs",
-            "load_model_type",
+            "load_entry_class",
             "model_validate",
             "reconcile_refs",
         ]
         # Also assert every step was seen at least once.
         assert set(call_log) >= {
             "populate_refs",
-            "load_model_type",
+            "load_entry_class",
             "model_validate",
             "reconcile_refs",
         }

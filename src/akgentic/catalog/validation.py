@@ -31,13 +31,13 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError, computed_field
 
+from akgentic.catalog.model_types import load_entry_class
 from akgentic.catalog.models.entry import Entry, EntryKind, NonEmptyStr
 from akgentic.catalog.models.errors import CatalogValidationError
 from akgentic.catalog.refs import RefMarker, walk_payload
 from akgentic.catalog.repositories.base import EntryRepository
 from akgentic.catalog.resolver import (
     IsNamespaceShareableFn,
-    load_model_type,
     populate_refs,
 )
 from akgentic.catalog.unknown_keys import UNKNOWN_KEY_MESSAGE, find_unknown_keys
@@ -350,35 +350,7 @@ def _per_entry_checks(
     *,
     is_namespace_shareable: IsNamespaceShareableFn | None = None,
 ) -> list[str]:
-    """Run model-type allowlist and transient-validation checks for ``entry``."""
-    errors: list[str] = []
-    cls: type[BaseModel] | None = None
-    try:
-        cls = load_model_type(entry.model_type)
-    except CatalogValidationError as exc:
-        errors.extend(exc.errors)
-    if cls is not None:
-        errors.extend(
-            _check_transient_validation(
-                entry,
-                repository,
-                namespace,
-                cls,
-                is_namespace_shareable=is_namespace_shareable,
-            )
-        )
-    return errors
-
-
-def _check_transient_validation(
-    entry: Entry,
-    repository: EntryRepository,
-    namespace: str,
-    cls: type[BaseModel],
-    *,
-    is_namespace_shareable: IsNamespaceShareableFn | None = None,
-) -> list[str]:
-    """Run ``populate_refs`` + ``cls.model_validate`` and collect every message.
+    """Run ``populate_refs``, the class checks and ``model_validate``; collect every message.
 
     The unknown-key diff runs last, only once validation has succeeded: a
     wrong-typed value keeps producing its own message and nothing else.
@@ -390,6 +362,7 @@ def _check_transient_validation(
             namespace,
             is_namespace_shareable=is_namespace_shareable,
         )
+        cls = load_entry_class(entry, populated)
     except CatalogValidationError as exc:
         return list(exc.errors)
     try:

@@ -99,6 +99,7 @@ class TestMetaOnlyNamespaceEndToEnd:
         resp_import = client.post(
             "/catalog/namespace/import",
             content=yaml_text.encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
         )
         assert resp_import.status_code == 201
 

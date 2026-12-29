@@ -36,7 +36,7 @@ from akgentic.catalog.catalog import Catalog  # noqa: E402
 from akgentic.catalog.models.entry import Entry  # noqa: E402
 from akgentic.catalog.models.queries import CloneRequest, EntryQuery  # noqa: E402
 
-from ..conftest import team_payload  # noqa: E402
+from ..conftest import UNASKED_CONTENT_TYPES, content_type_header, team_payload  # noqa: E402
 
 _TEAM_TYPE = "akgentic.team.models.TeamCard"
 _PROMPT_TYPE = "akgentic.llm.models.PromptTemplate"
@@ -157,6 +157,21 @@ class TestCreateEntryBodyFormats:
         body = response.json()
         assert body["id"] == "p1"
         assert body["kind"] == "prompt"
+
+    @pytest.mark.parametrize("content_type", UNASKED_CONTENT_TYPES, ids=str)
+    def test_a_body_a_browser_sends_unasked_creates_nothing(
+        self, content_type: str | None, api_client: tuple[TestClient, Catalog]
+    ) -> None:
+        """A valid entry is refused when another site's page could have posted it."""
+        client, catalog = api_client
+        entry = _team_entry(namespace="ns-create-unasked")
+        response = client.post(
+            "/catalog/team",
+            content=_json_body(entry).encode("utf-8"),
+            headers=content_type_header(content_type),
+        )
+        assert response.status_code == 415
+        assert catalog.list_by_namespace("ns-create-unasked") == []
 
 
 class TestUpdateEntryBodyFormats:
@@ -282,8 +297,7 @@ def _build_request(body: bytes, content_type: str | None) -> Request:
 
     Uses an in-memory ``receive`` coroutine to feed the body in a single
     ``http.request`` message. Headers are encoded to bytes per the ASGI
-    contract. A missing ``content_type`` means no header is attached (tests
-    the "default to application/json" fallback).
+    contract. A missing ``content_type`` means no header is attached.
     """
     headers: list[tuple[bytes, bytes]] = []
     if content_type is not None:
@@ -384,9 +398,12 @@ class TestParseBodyAs:
         assert isinstance(entry, Entry)
         assert entry.kind == "team"
 
-    async def test_missing_content_type_defaults_to_json(self) -> None:
-        """No ``Content-Type`` header -> JSON branch (Starlette default)."""
-        request = _build_request(_valid_entry_json_bytes(), content_type=None)
-        entry = await _parse_body_as(request, Entry)
-        assert isinstance(entry, Entry)
-        assert entry.kind == "team"
+    @pytest.mark.parametrize("content_type", UNASKED_CONTENT_TYPES, ids=str)
+    async def test_a_body_a_browser_sends_unasked_raises_415(
+        self, content_type: str | None
+    ) -> None:
+        """A valid JSON body is not read as JSON unless it says it is."""
+        request = _build_request(_valid_entry_json_bytes(), content_type)
+        with pytest.raises(HTTPException) as exc_info:
+            await _parse_body_as(request, Entry)
+        assert exc_info.value.status_code == 415

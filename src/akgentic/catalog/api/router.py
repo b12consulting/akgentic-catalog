@@ -274,15 +274,34 @@ def _ensure_kind(entry_kind: EntryKind, path_kind: EntryKind) -> None:
         raise HTTPException(status_code=400, detail="kind mismatch between path and body")
 
 
+def _media_type(request: Request) -> str:
+    """Return the request's declared media type, lower-cased, without parameters.
+
+    ``""`` when the header is absent. Every body this router reads must declare a
+    JSON or YAML type: a browser asks the server (CORS) before it lets another
+    site's page send one of those, and sends a body of no type, or of a form or
+    text type, without asking.
+    """
+    return request.headers.get("content-type", "").split(";")[0].strip().lower()
+
+
+def _require_yaml(request: Request) -> None:
+    """Refuse with a 415 a bundle that is not declared as YAML (see :func:`_media_type`)."""
+    ct = _media_type(request)
+    if ct not in _YAML_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=415,
+            detail=f"unsupported Content-Type: {ct!r}; expected application/yaml",
+        )
+
+
 async def _parse_body_as[T: BaseModel](request: Request, model_type: type[T]) -> T:
     """Parse a raw request body as ``model_type`` from JSON or YAML.
 
-    Dispatches on the request's ``Content-Type`` header (normalized: split on
-    ``;``, strip, lower-case). ``application/json`` (or missing header) uses
-    ``json.loads``; ``application/yaml`` and ``application/x-yaml`` use
-    ``yaml.safe_load``. Any other non-empty content type is rejected with a
-    415. Malformed JSON/YAML payloads surface as 422 with a descriptive
-    detail string.
+    Dispatches on :func:`_media_type`. ``application/json`` uses ``json.loads``;
+    ``application/yaml`` and ``application/x-yaml`` use ``yaml.safe_load``. Any
+    other content type, a missing one included, is rejected with a 415.
+    Malformed JSON/YAML payloads surface as 422 with a descriptive detail string.
 
     An empty body on either JSON or YAML path is treated as ``{}`` so that
     downstream Pydantic validation produces the familiar ``field required``
@@ -308,10 +327,9 @@ async def _parse_body_as[T: BaseModel](request: Request, model_type: type[T]) ->
             422 handler.
     """
     raw = await request.body()
-    raw_ct = request.headers.get("content-type", "application/json")
-    ct = raw_ct.split(";")[0].strip().lower()
+    ct = _media_type(request)
     payload: Any
-    if ct == "application/json" or ct == "":
+    if ct == "application/json":
         try:
             payload = json.loads(raw) if raw else {}
         except json.JSONDecodeError as exc:
@@ -921,10 +939,12 @@ async def export_namespace(namespace: str) -> Response:
 
 
 async def import_namespace(
+    request: Request,
     body: bytes = Body(..., media_type="application/yaml"),
 ) -> list[Entry]:
     """Import a bundle YAML document as an atomic namespace replacement."""
     logger.debug("POST /catalog/namespace/import")
+    _require_yaml(request)
     try:
         yaml_text = body.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -945,10 +965,12 @@ async def validate_namespace_get(namespace: str) -> NamespaceValidationReport:
 
 
 async def validate_namespace_post(
+    request: Request,
     body: bytes = Body(..., media_type="application/yaml"),
 ) -> NamespaceValidationReport:
     """Dry-run validate a proposed bundle YAML."""
     logger.debug("POST /catalog/namespace/validate")
+    _require_yaml(request)
     try:
         yaml_text = body.decode("utf-8")
     except UnicodeDecodeError as exc:

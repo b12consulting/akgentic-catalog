@@ -107,6 +107,7 @@ class TestNamespaceValidatePost:
         response = client.post(
             "/catalog/namespace/validate",
             content=yaml_text.encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 200
         body = response.json()
@@ -119,6 +120,7 @@ class TestNamespaceValidatePost:
         response = client.post(
             "/catalog/namespace/validate",
             content=b"{{{ not yaml",
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 422
         assert "failed to parse bundle YAML" in response.json()["detail"]
@@ -129,6 +131,7 @@ class TestNamespaceValidatePost:
         response = client.post(
             "/catalog/namespace/validate",
             content=b"\xff\xfe\xfd",
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 422
         assert "not valid UTF-8" in response.json()["detail"]
@@ -161,6 +164,7 @@ class TestNamespaceValidatePost:
         response = client.post(
             "/catalog/namespace/validate",
             content=yaml_text.encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 200
         body = response.json()
@@ -188,6 +192,7 @@ class TestNamespaceValidatePost:
         response = client.post(
             "/catalog/namespace/validate",
             content=yaml_text.encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 200
         body = response.json()
@@ -215,6 +220,7 @@ class TestNamespaceValidatePost:
         response = client.post(
             "/catalog/namespace/validate",
             content=_yaml.safe_dump(doc, sort_keys=False).encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 200
         body = response.json()
@@ -241,6 +247,7 @@ class TestNamespaceValidatePost:
         response = client.post(
             "/catalog/namespace/validate",
             content=b"{{{",
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 422
 
@@ -253,6 +260,7 @@ class TestNamespaceValidatePost:
         response = client.post(
             "/catalog/namespace/validate",
             content=yaml_text.encode("utf-8"),
+            headers={"Content-Type": "application/yaml"},
         )
         assert response.status_code == 200
         parsed = NamespaceValidationReport.model_validate_json(response.text)
@@ -278,6 +286,7 @@ def test_router_namespace_validate_malformed_yaml_returns_422(
     response = client.post(
         "/catalog/namespace/validate",
         content=b"{{{ still : not : yaml",
+        headers={"Content-Type": "application/yaml"},
     )
     assert response.status_code == 422
     assert "failed to parse bundle YAML" in response.json()["detail"]

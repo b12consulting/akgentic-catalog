@@ -594,7 +594,7 @@ class TestSchemaVerb:
     def test_schema_missing_module(self, runner: CliRunner, catalog_root: Path) -> None:
         result = runner.invoke(
             cli_main.app,
-            _base_args(catalog_root) + ["schema", "akgentic.this.does.not.exist"],
+            _base_args(catalog_root) + ["schema", "akgentic.core.this.does.not.exist"],
         )
         assert result.exit_code == 1
         # Rich console may wrap long stderr lines; collapse whitespace before asserting.

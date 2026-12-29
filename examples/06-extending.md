@@ -6,7 +6,7 @@ python examples/06_extending.py
 
 It prints five lines and exits 0. It also runs as part of `pytest tests/`.
 
-Every `model_type` in examples `00`–`05` began with `akgentic.`. This one stores a
+Every `model_type` in examples `00`–`05` came from a framework package. This one stores a
 deployment's own Pydantic models — a plain configuration model and a custom `ToolCard` —
 under `acme.core.models.`, and puts the policy back when it is done.
 
@@ -23,7 +23,9 @@ setting. A catalog entry is data — it may arrive over HTTP, out of a bundle fi
 clone of somebody else's namespace — and without a gate, "data" would mean "a list of
 modules to import".
 
-`akgentic.` is always allowed and is never removable. Everything else is opt-in.
+Six framework packages are always allowed and never removable: `akgentic.core`, `.llm`,
+`.tool`, `.agent`, `.team` and `.catalog`. Everything else is opt-in. The same policy
+covers the class paths *inside* a payload, such as an `agent_class`.
 
 Three properties follow, and all three matter operationally:
 
@@ -39,22 +41,32 @@ Three properties follow, and all three matter operationally:
 ## The two supply channels
 
 ```bash
-export AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES=acme.core.models.
-export AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES='["acme.core.models."]'   # equivalent
+export AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES=acme.core.models.,acme.core.models.EngagementProfile
+export AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES='["acme.core.models.","acme.core.models.EngagementProfile"]'   # equivalent
 ```
 
 ```python
 from akgentic.catalog import set_allowed_prefixes
 
-set_allowed_prefixes(["acme.core.models."])   # startup wiring; what this example uses
+# startup wiring; what this example uses
+set_allowed_prefixes(["acme.core.models.", "acme.core.models.EngagementProfile"])
 ```
+
+An item is a module prefix or the full path of one class. The prefix is enough for
+`ArchiveSearchTool`, which derives from `ToolCard`: a `tool` entry accepts any tool card
+from an allowed package. `EngagementProfile` derives from no card, so a `model` entry
+accepts it only because it is **named**.
 
 They are equivalent in effect, with one difference worth knowing: `set_allowed_prefixes`
 replaces the cache **and stops the environment variable being consulted afterwards**. That
 is what makes the example's assertion deterministic on any machine:
 
 ```python
-assert allowed_prefixes() == ("akgentic.", "acme.core.models.")
+assert allowed_prefixes() == (
+    *FRAMEWORK_PREFIXES,
+    "acme.core.models.",
+    "acme.core.models.EngagementProfile.",
+)
 ```
 
 **Give every process the same value.** Server, worker, CLI, init container — all of them.
@@ -85,6 +97,7 @@ that run before a class is used, and the other two do not move:
 Checks 2 and 3 run for every path that passes check 1. Adding `acme.core.models.` to the
 policy does not let an entry name `acme.core.models.some_function`, or a dataclass, or a
 model with a `__ref__` field. It lets it name *your Pydantic models*, and nothing else.
+The entry's `kind` then decides which of them it may hold, as described above.
 
 The two enforcement points differ only in which exception they raise, because they fire in
 different places:
@@ -195,6 +208,7 @@ dumped = card.model_dump()
 assert set(dumped) == {"__model__", "endpoint", "max_results",
                        "include_attachments", "regions"}
 assert dumped["__model__"] == "acme.core.models.ArchiveSearchTool"
+del dumped["__model__"]                # the entry's model_type says it already
 
 # ... store, resolve ...
 assert restored.client is None         # back at its default
@@ -206,10 +220,9 @@ Promoting the runtime attribute to a Pydantic field — the exact change the rul
 prevent — would rename it, and a check for one spelling would sail straight past the
 regression. A closed set cannot.
 
-`__model__` is what makes the round trip work at all: it carries the concrete FQCN, which
-is how a polymorphic field recovers `ArchiveSearchTool` rather than some base class. The
-catalog's unknown-key check exempts that key by name, so a payload pasted straight out of a
-dump is accepted rather than reported as a misprint.
+`__model__` carries the concrete FQCN in a dump. A catalog payload may not hold it, because
+it names a class to import: the entry's own `model_type` already says it, and a polymorphic
+value is written as a `__ref__` to its own entry. Remove the tag when you paste a dump.
 
 ## Putting the policy back — and why you will need to do the same
 

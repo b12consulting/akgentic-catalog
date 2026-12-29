@@ -1,7 +1,7 @@
 """Tests for the configurable ``model_type`` prefix allowlist — Story 28.1.
 
 Split in two halves: unit tests for the policy module itself (parsing,
-normalisation, validation, caching, permanence of ``akgentic.``), then
+normalisation, validation, caching, permanence of the framework packages), then
 integration tests proving the four call sites — the two enforcement points and
 the two enumeration helpers — read that one policy.
 
@@ -17,8 +17,8 @@ from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
 from akgentic.catalog.allowlist import (
-    BASE_PREFIX,
     ENV_VAR,
+    FRAMEWORK_PREFIXES,
     allowed_prefixes,
     parse_prefixes,
     prefix_violation,
@@ -80,12 +80,12 @@ class TestResolutionOrder:
     """Lazy env resolution, setter override, and reset semantics."""
 
     def test_unset_default_is_base_prefix_only(self) -> None:
-        """AC 25 — with the variable absent the policy is exactly ``akgentic.``."""
-        assert allowed_prefixes() == (BASE_PREFIX,)
+        """AC 25 — with the variable absent the policy is exactly the framework packages."""
+        assert allowed_prefixes() == FRAMEWORK_PREFIXES
 
     def test_env_var_widens_the_policy(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(ENV_VAR, "acme.,contoso.models.")
-        assert allowed_prefixes() == (BASE_PREFIX, "acme.", "contoso.models.")
+        assert allowed_prefixes() == (*FRAMEWORK_PREFIXES, "acme.", "contoso.models.")
 
     def test_setter_overrides_env_and_stops_it_being_read(
         self, monkeypatch: pytest.MonkeyPatch
@@ -93,19 +93,19 @@ class TestResolutionOrder:
         """AC 27 — once set explicitly, ``ENV_VAR`` is never consulted again."""
         monkeypatch.setenv(ENV_VAR, "a.")
         set_allowed_prefixes(["b."])
-        assert allowed_prefixes() == (BASE_PREFIX, "b.")
-        assert allowed_prefixes() == (BASE_PREFIX, "b.")
+        assert allowed_prefixes() == (*FRAMEWORK_PREFIXES, "b.")
+        assert allowed_prefixes() == (*FRAMEWORK_PREFIXES, "b.")
 
     def test_result_is_cached_until_reset(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """AC 28 — a changed variable only takes effect after an explicit reset."""
         monkeypatch.setenv(ENV_VAR, "a.")
-        assert allowed_prefixes() == (BASE_PREFIX, "a.")
+        assert allowed_prefixes() == (*FRAMEWORK_PREFIXES, "a.")
 
         monkeypatch.setenv(ENV_VAR, "c.")
-        assert allowed_prefixes() == (BASE_PREFIX, "a.")
+        assert allowed_prefixes() == (*FRAMEWORK_PREFIXES, "a.")
 
         reset_allowed_prefixes()
-        assert allowed_prefixes() == (BASE_PREFIX, "c.")
+        assert allowed_prefixes() == (*FRAMEWORK_PREFIXES, "c.")
 
     def test_explicit_empty_does_not_fall_back_to_env(
         self, monkeypatch: pytest.MonkeyPatch
@@ -113,31 +113,31 @@ class TestResolutionOrder:
         """AC 5 — ``set_allowed_prefixes(None)`` means "no extras", not "read the env"."""
         monkeypatch.setenv(ENV_VAR, "a.")
         set_allowed_prefixes(None)
-        assert allowed_prefixes() == (BASE_PREFIX,)
+        assert allowed_prefixes() == FRAMEWORK_PREFIXES
         set_allowed_prefixes([])
-        assert allowed_prefixes() == (BASE_PREFIX,)
+        assert allowed_prefixes() == FRAMEWORK_PREFIXES
 
 
 # --------------------------------------------------------------------------- #
-# AC 5 — akgentic. is permanent
+# AC 5 — the framework packages are permanent
 # --------------------------------------------------------------------------- #
 
 
 class TestBasePrefixPermanence:
-    """``akgentic.`` can never be removed from, or displaced within, the policy."""
+    """The framework packages can never be removed from, or displaced within, the policy."""
 
     @pytest.mark.parametrize(
         "configured",
-        [None, [], ["akgentic."], ["akgentic"], "akgentic.", "akgentic"],
+        [None, [], ["akgentic.core."], ["akgentic.core"], "akgentic.core.", "akgentic.core"],
         ids=["none", "empty", "base-dotted", "base-bare", "raw-dotted", "raw-bare"],
     )
     def test_base_prefix_survives(self, configured: list[str] | str | None) -> None:
         set_allowed_prefixes(configured)
-        assert allowed_prefixes() == (BASE_PREFIX,)
+        assert allowed_prefixes() == FRAMEWORK_PREFIXES
 
     def test_base_prefix_stays_first_when_widened(self) -> None:
-        set_allowed_prefixes(["acme.", "akgentic.", "contoso."])
-        assert allowed_prefixes() == (BASE_PREFIX, "acme.", "contoso.")
+        set_allowed_prefixes(["acme.", "akgentic.core.", "contoso."])
+        assert allowed_prefixes() == (*FRAMEWORK_PREFIXES, "acme.", "contoso.")
 
     def test_parse_prefixes_does_not_strip_base_prefix(self) -> None:
         """AC 4 — stripping is ``allowed_prefixes``' job; the parser stays pure."""
@@ -266,7 +266,8 @@ class TestEnforcement:
         assert prefix_violation(_ENTRY_PATH) is None
         assert prefix_violation(f"{_CUSTOMER_MODULE}.CaseIngestionConfig") is None
         assert prefix_violation("contoso.models.Thing") == (
-            "model_type 'contoso.models.Thing' outside allowlist ('akgentic.', 'acme.')"
+            f"model_type 'contoso.models.Thing' outside allowlist {(*FRAMEWORK_PREFIXES, 'acme.')}"
+            "; declare it with register_classes()"
         )
 
     def test_entry_construction_widens_with_the_policy(self) -> None:
@@ -309,7 +310,7 @@ class TestEnforcement:
     def test_error_message_names_the_configured_set(self) -> None:
         """AC 15 + AC 35 — the rejection renders the live tuple, both layers."""
         set_allowed_prefixes(["acme."])
-        rendered = "outside allowlist ('akgentic.', 'acme.')"
+        rendered = f"outside allowlist {(*FRAMEWORK_PREFIXES, 'acme.')}"
 
         with pytest.raises(ValidationError) as entry_exc:
             make_entry(model_type="contoso.models.Thing")
@@ -320,10 +321,10 @@ class TestEnforcement:
         assert rendered in loader_exc.value.errors[0]
 
     def test_error_message_is_unchanged_when_unset(self) -> None:
-        """AC 15 — byte-identical to the pre-story rendering."""
+        """AC 15 — an unconfigured process cites the framework packages alone."""
         with pytest.raises(CatalogValidationError) as loader_exc:
             load_model_type("os.system")
-        assert "outside allowlist ('akgentic.',)" in loader_exc.value.errors[0]
+        assert f"outside allowlist {FRAMEWORK_PREFIXES}" in loader_exc.value.errors[0]
 
 
 class TestOtherGatesStillFireInsideAWidenedPrefix:
@@ -367,7 +368,7 @@ class TestEndToEndResolution:
             provider: str = "openai"
 
         framework_module = register_test_module(
-            monkeypatch, "akgentic.tests_fixture_28_1_leaf", Leaf=Leaf
+            monkeypatch, "akgentic.catalog.tests_fixture_28_1_leaf", Leaf=Leaf
         )
         holder = _customer_holder(Leaf, _CUSTOMER_MODULE)
         customer_module = register_test_module(monkeypatch, _CUSTOMER_MODULE, Holder=holder)
@@ -414,7 +415,7 @@ class TestEnumeration:
 
         paths = enumerate_allowlisted_model_types()
         assert _ENTRY_PATH in paths
-        assert all(p.startswith(BASE_PREFIX) for p in paths)
+        assert all(p.startswith(FRAMEWORK_PREFIXES) for p in paths)
         assert f"{_CUSTOMER_MODULE}.Holder" not in paths
 
     def test_widens_with_a_configured_prefix(self, monkeypatch: pytest.MonkeyPatch) -> None:

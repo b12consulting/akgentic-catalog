@@ -4,7 +4,7 @@ Run it directly::
 
     python examples/06_extending.py
 
-Every ``model_type`` in examples ``00``-``05`` began with ``akgentic.``. That prefix is
+Every ``model_type`` in examples ``00``-``05`` came from a framework package. That is
 not a naming convention: a ``model_type`` is an instruction to **import a module**, so
 the set of paths an entry may name is a security boundary. Widening it is a deployment
 decision, made in startup wiring or in the environment, and never reachable from the
@@ -35,6 +35,7 @@ from akgentic.tool import ToolCard
 from pydantic import BaseModel, Field, PrivateAttr, ValidationError
 
 from akgentic.catalog import (
+    FRAMEWORK_PREFIXES,
     Catalog,
     Entry,
     YamlEntryRepository,
@@ -198,7 +199,11 @@ def _assert_customer_type_is_refused() -> None:
 
 
 def _widen_the_allowlist() -> None:
-    """Authorise exactly ``acme.core.models.``, and assert the resulting policy.
+    """Authorise ``acme.core.models.`` and name one of its classes; assert the policy.
+
+    The prefix is enough for ``ArchiveSearchTool``: it derives from ``ToolCard``, which is
+    what a ``tool`` entry holds. ``EngagementProfile`` derives from no card, so a ``model``
+    entry may hold it only because its full path is listed.
 
     ``acme.core.models.`` and not ``acme.``: every module under an allowed prefix becomes
     something a catalog entry can cause to be imported, so a prefix is a blast radius
@@ -206,10 +211,10 @@ def _widen_the_allowlist() -> None:
 
     The equality holds whatever the environment contains. ``set_allowed_prefixes``
     replaces the cached policy *and* stops ``AKGENTIC_CATALOG_MODEL_TYPE_PREFIXES`` being
-    consulted afterwards, and ``akgentic.`` is always first and never removable.
+    consulted afterwards, and the framework packages are always first and never removable.
     """
-    set_allowed_prefixes([CUSTOMER_PREFIX])
-    assert allowed_prefixes() == ("akgentic.", CUSTOMER_PREFIX), allowed_prefixes()
+    set_allowed_prefixes([CUSTOMER_PREFIX, PROFILE_TYPE])
+    assert allowed_prefixes() == (*FRAMEWORK_PREFIXES, CUSTOMER_PREFIX, f"{PROFILE_TYPE}.")
 
 
 def _register_customer_module() -> None:
@@ -286,10 +291,9 @@ def _assert_tool_card_round_trips(catalog: Catalog) -> None:
     is intact and the private attribute is back at its default — the value attached below
     did not travel, because it is not configuration.
 
-    ``__model__`` is what makes the round trip work at all: it carries the concrete FQCN,
-    which is how a polymorphic field recovers ``ArchiveSearchTool`` rather than some base
-    class. The catalog's unknown-key check exempts that key by name, so a payload pasted
-    straight from a dump is accepted rather than reported as a misprint.
+    ``__model__`` carries the concrete FQCN in a dump. A catalog payload may not: the
+    entry's own ``model_type`` already says it, and a polymorphic value is written as a
+    ``__ref__`` to its own entry. So the tag is removed before the dump is stored.
     """
     card = ArchiveSearchTool(
         endpoint="https://archive.acme.internal/search",
@@ -304,6 +308,7 @@ def _assert_tool_card_round_trips(catalog: Catalog) -> None:
     assert set(dumped) == TOOL_DUMP_KEYS, sorted(dumped)
     assert dumped["__model__"] == TOOL_TYPE, dumped["__model__"]
 
+    del dumped["__model__"]
     catalog.create(_tool_entry(dumped))
 
     restored = catalog.resolve_by_id(NAMESPACE, TOOL_ID)
